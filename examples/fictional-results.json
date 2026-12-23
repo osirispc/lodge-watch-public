@@ -1,0 +1,54 @@
+{
+  "example-pve": {
+    "metrics": [
+      "uptime=86400",
+      "load=0.20 0.30 0.40",
+      "memory=8192000/4096000"
+    ],
+    "disks": [
+      "/dev/example ext4 100000 30000 70000 30% /"
+    ],
+    "efi_disks": [],
+    "virtual_disks": [],
+    "checks": [
+      "pvedaemon=PASS (active)"
+    ],
+    "collection_unknown": false
+  },
+  "example-pbs": {
+    "metrics": [
+      "uptime=86400",
+      "load=0.20 0.30 0.40",
+      "memory=8192000/4096000"
+    ],
+    "disks": [
+      "/dev/example ext4 100000 91000 9000 91% /"
+    ],
+    "efi_disks": [],
+    "virtual_disks": [],
+    "checks": [
+      "proxmox-backup=PASS (active)"
+    ],
+    "collection_unknown": false
+  },
+  "example-dns": {
+    "metrics": [
+      "uptime=86400",
+      "load=0.20 0.30 0.40",
+      "memory=8192000/4096000"
+    ],
+    "disks": [
+      "/dev/example ext4 100000 30000 70000 30% /"
+    ],
+    "efi_disks": [],
+    "virtual_disks": [],
+    "checks": [
+      "docker=PASS",
+      "pihole-dns=FAIL (no reply)",
+      "unbound-dns=UNKNOWN (probe unavailable)"
+    ],
+    "collection_unknown": false
+  },
+  "example-unreachable": {}
+}
+

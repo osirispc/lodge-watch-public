@@ -1,0 +1,23 @@
+all:
+  children:
+    pve:
+      hosts:
+        example-pve:
+          ansible_host: pve.example.invalid
+    pbs:
+      hosts:
+        example-pbs:
+          ansible_host: pbs.example.invalid
+    dns:
+      hosts:
+        example-dns:
+          ansible_host: dns.example.invalid
+      vars:
+        lodge_pihole_container: pihole
+        lodge_unbound_container: unbound
+        lodge_unbound_endpoint: unbound
+        lodge_unbound_port: 5335
+  vars:
+    ansible_connection: ssh
+    ansible_python_interpreter: auto_silent
+

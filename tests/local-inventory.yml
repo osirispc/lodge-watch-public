@@ -1,0 +1,7 @@
+all:
+  children:
+    pbs:
+      hosts:
+        example-pbs-local:
+          ansible_connection: local
+

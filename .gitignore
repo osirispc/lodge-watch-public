@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.ansible/
+/inventory/hosts.yml
+/reports/*
+!/reports/.gitkeep
+.venv/
+.env
+*.pem
+*.key
+

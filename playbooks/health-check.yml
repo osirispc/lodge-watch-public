@@ -1,0 +1,123 @@
+---
+- name: Collect read-only host health checks
+  hosts: pve:pbs:dns
+  gather_facts: false
+  become: false
+  ignore_unreachable: true
+  strategy: linear
+  tasks:
+    - name: Collect base system metrics
+      ansible.builtin.shell: |
+        set +e
+        printf 'uptime='; awk '{print $1}' /proc/uptime 2>/dev/null || echo UNKNOWN
+        printf 'load='; awk '{print $1" "$2" "$3}' /proc/loadavg 2>/dev/null || echo UNKNOWN
+        printf 'memory='; awk '/^MemTotal:/ {t=$2} /^MemAvailable:/ {a=$2} END {if (t && a) print t "/" a; else print "UNKNOWN"}' /proc/meminfo
+      args:
+        executable: /bin/sh
+      register: metrics_raw
+      changed_when: false
+      failed_when: false
+
+    - name: Collect normal storage capacity, excluding EFI and virtual filesystems
+      ansible.builtin.shell: >-
+        df_output=$(df -P -T 2>&1); df_rc=$?; if [ "$df_rc" -ne 0 ]; then printf 'COLLECTION_ERROR: %s\n' "$df_output"; exit "$df_rc"; fi; printf '%s\n' "$df_output" | awk 'NR == 1 || ($2 !~ /^(tmpfs|devtmpfs|overlay|efivarfs|fuse.*|squashfs)$/ && $NF !~ /^\/boot\/efi$/)'
+      register: disk_raw
+      changed_when: false
+      failed_when: false
+
+    - name: Collect EFI filesystem capacity separately
+      ansible.builtin.shell: >-
+        df_output=$(df -P -T 2>&1); df_rc=$?; if [ "$df_rc" -ne 0 ]; then printf 'COLLECTION_ERROR: %s\n' "$df_output"; exit "$df_rc"; fi; printf '%s\n' "$df_output" | awk 'NR == 1 || $NF ~ /^\/boot\/efi$/'
+      register: efi_disk_raw
+      changed_when: false
+      failed_when: false
+
+    - name: Collect virtual filesystem capacity separately
+      ansible.builtin.shell: >-
+        df_output=$(df -P -T 2>&1); df_rc=$?; if [ "$df_rc" -ne 0 ]; then printf 'COLLECTION_ERROR: %s\n' "$df_output"; exit "$df_rc"; fi; printf '%s\n' "$df_output" | awk 'NR == 1 || ($2 ~ /^(tmpfs|devtmpfs|overlay|efivarfs|fuse.*|squashfs)$/ && $NF !~ /^\/boot\/efi$/)'
+      register: virtual_disk_raw
+      changed_when: false
+      failed_when: false
+
+    - name: Check role-specific services and DNS responses
+      ansible.builtin.shell: |
+        set +e
+        check_unit() {
+          unit="$1"
+          state=$(systemctl is-active "$unit" 2>/dev/null)
+          rc=$?
+          if [ "$rc" -eq 0 ]; then printf '%s=PASS (%s)\n' "$unit" "$state"
+          elif [ "$rc" -eq 3 ] || [ "$rc" -eq 4 ]; then printf '%s=FAIL (%s)\n' "$unit" "${state:-missing}"
+          else printf '%s=UNKNOWN (query failed)\n' "$unit"; fi
+        }
+        {% if 'pve' in group_names %}
+        check_unit pve-cluster
+        check_unit pvedaemon
+        check_unit pveproxy
+        {% endif %}
+        {% if 'pbs' in group_names %}
+        check_unit proxmox-backup-proxy
+        check_unit proxmox-backup
+        {% endif %}
+      args:
+        executable: /bin/sh
+      register: pve_checks_raw
+      changed_when: false
+      failed_when: false
+      when: "'pve' in group_names or 'pbs' in group_names"
+
+    - name: Check DNS containers and actual DNS answers
+      ansible.builtin.shell: "{{ lookup('ansible.builtin.file', playbook_dir + '/../scripts/dns-probe.sh') }}"
+      args:
+        executable: /bin/sh
+      environment:
+        PIHOLE_CONTAINER: "{{ lodge_pihole_container | default('pihole') }}"
+        UNBOUND_CONTAINER: "{{ lodge_unbound_container | default('unbound') }}"
+        UNBOUND_ENDPOINT: "{{ lodge_unbound_endpoint | default('unbound') }}"
+        UNBOUND_PORT: "{{ lodge_unbound_port | default(5335) | string }}"
+      register: dns_checks_raw
+      changed_when: false
+      failed_when: false
+      when: "'dns' in group_names"
+
+    - name: Save collected host result
+      ansible.builtin.set_fact:
+        lodge_watch_result:
+          metrics: "{{ metrics_raw.stdout_lines | default([]) }}"
+          disks: "{{ disk_raw.stdout_lines | default([]) }}"
+          efi_disks: "{{ efi_disk_raw.stdout_lines | default([]) }}"
+          virtual_disks: "{{ virtual_disk_raw.stdout_lines | default([]) }}"
+          checks: "{{ (pve_checks_raw.stdout_lines | default([])) + (dns_checks_raw.stdout_lines | default([])) }}"
+          collection_unknown: "{{ metrics_raw.rc | default(1) != 0 or ('UNKNOWN' in (metrics_raw.stdout | default(''))) or disk_raw.rc | default(1) != 0 or efi_disk_raw.rc | default(1) != 0 or virtual_disk_raw.rc | default(1) != 0 or (pve_checks_raw.rc | default(0) != 0) or (dns_checks_raw.rc | default(0) != 0) }}"
+      changed_when: false
+
+- name: Write consolidated local report
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  vars:
+    target_hosts: "{{ (groups.get('pve', []) + groups.get('pbs', []) + groups.get('dns', [])) | unique | sort }}"
+    report_path: "{{ playbook_dir }}/../reports/latest.md"
+  tasks:
+    - name: Collect results, including unreachable hosts
+      ansible.builtin.set_fact:
+        collected: "{{ (collected | default({})) | combine({item: hostvars[item].lodge_watch_result | default({})}) }}"
+      loop: "{{ target_hosts }}"
+      changed_when: false
+
+    - name: Render report on controller
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - "{{ playbook_dir }}/../scripts/render_report.py"
+        stdin: "{{ collected | default({}) | to_json }}"
+      register: rendered_report
+      changed_when: false
+
+    - name: Save private report on controller
+      ansible.builtin.copy:
+        dest: "{{ report_path }}"
+        content: "{{ rendered_report.stdout }}\n"
+        mode: '0600'
+

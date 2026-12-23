@@ -1,0 +1,37 @@
+name: Lodge Watch CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - name: Validate inventory and playbook
+        run: |
+          ansible-inventory -i inventory/hosts.example.yml --graph
+          LODGE_WATCH_INVENTORY=inventory/hosts.example.yml sh bin/lodge-watch --syntax-check
+          sh -n scripts/dns-probe.sh
+      - name: Test offline behaviors
+        run: python3 -m unittest discover -s tests -v
+      - name: Verify demonstration report
+        run: |
+          python3 scripts/render_report.py < examples/fictional-results.json > /tmp/lodge-demo.md
+          diff -u examples/sample-report.md /tmp/lodge-demo.md
+      - name: Exercise localhost-only PBS collection
+        run: |
+          ansible-playbook -i tests/local-inventory.yml playbooks/health-check.yml
+          grep -q '## example-pbs-local' reports/latest.md
+          grep -q 'proxmox-backup=' reports/latest.md
+          test "$(stat -c '%a' reports/latest.md)" = 600
+          rm reports/latest.md
+
